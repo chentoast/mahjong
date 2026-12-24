@@ -1,0 +1,6 @@
+# Sent with the page and its files. Scripts, styles, pictures and fonts come only from this site, and the
+# page talks only to it. "wss:" is for older Safari, which doesn't count this site's own WebSocket as 'self'.
+/*
+  Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

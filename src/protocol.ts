@@ -1,0 +1,41 @@
+import type { Action, GameView, Settings } from './game.ts';
+
+export const CODE_LENGTH = 6; // letters in a table's code
+
+export type ToServer =
+  | { t: 'hello'; pid: string; seen?: Seen } // pid is a private random id kept in this browser: 32 hex digits
+  | { t: 'sit'; name: string }
+  | { t: 'settings'; settings: Partial<Settings> }
+  | { t: 'start' }
+  | { t: 'act'; step: number; a: Action }
+  | { t: 'pause'; on: boolean }
+  | { t: 'ready' }
+  | { t: 'lobby' }
+  | { t: 'leave' };
+
+/** The last moment of a game that this page showed someone, so that they can be shown what happened after it. */
+export interface Seen {
+  hand: number;
+  step: number;
+}
+
+export interface SeatInfo {
+  name: string;
+  bot: boolean;
+  away: number | null; // when they were last here, if they aren't now
+  ready: boolean;
+  host: boolean;
+}
+export interface RoomView {
+  code: string;
+  seats: (SeatInfo | null)[];
+  settings: Settings;
+  you: number | null; // your seat
+  host: boolean;
+  canSit: boolean;
+  paused: string | null; // who paused the game
+  game: GameView | null;
+  timer: { left: number; total: number } | null; // for whatever you have to do now, if there is a limit
+}
+// `missed` comes with the answer to a hello: the table as it was last seen, then after each move since.
+export type ToClient = { t: 'state'; room: RoomView; missed?: GameView[] } | { t: 'gone' } | { t: 'error'; message: string };

@@ -1,0 +1,25 @@
+{
+  "name": "mahjong",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:lan": "wrangler dev --ip 0.0.0.0",
+    "build": "esbuild src/client/main.ts --bundle --minify --target=es2021 --outfile=public/app.js",
+    "check": "tsc -p tsconfig.json && tsc -p src/client/tsconfig.json",
+    "test": "node --test test/*.test.ts",
+    "live": "node test/live.ts",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "node": "^22.24.0",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
