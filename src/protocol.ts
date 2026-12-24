@@ -11,7 +11,7 @@ export type ToServer =
   | { t: 'pause'; on: boolean }
   | { t: 'ready' }
   | { t: 'lobby' }
-  | { t: 'leave' };
+  | { t: 'leave' }; // give up the seat for good
 
 /** The last moment of a game that this page showed someone, so that they can be shown what happened after it. */
 export interface Seen {
@@ -34,6 +34,7 @@ export interface RoomView {
   host: boolean;
   canSit: boolean;
   paused: string | null; // who paused the game
+  ended: string | null; // who gave up their seat and so ended the last game early
   game: GameView | null;
   timer: { left: number; total: number } | null; // for whatever you have to do now, if there is a limit
 }

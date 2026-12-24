@@ -20,6 +20,7 @@ class Person {
   acted = -1;
   seen?: Seen; // what a page would remember having shown
   missed: GameView[] | null = null;
+  gone = false; // told that the table is no more
   constructor(name: string) {
     this.name = name;
     this.pid = crypto.randomUUID().replaceAll('-', '');
@@ -32,6 +33,7 @@ class Person {
       const m = JSON.parse(e.data as string) as ToClient;
       this.messages++;
       if (m.t === 'error') this.errors.push(m.message);
+      if (m.t === 'gone') this.gone = true;
       if (m.t !== 'state') return;
       this.room = m.room;
       if (m.missed) this.missed = m.missed;
@@ -124,8 +126,7 @@ for (let n = 1; n <= HANDS; n++) {
   await until('next deal', () => a.room!.game!.phase !== 'over');
 }
 
-// Nobody takes the seat of someone who leaves a game. A newcomer may take a bot's.
-b.send({ t: 'leave' });
+// Nobody takes the seat of someone who closes the page. A newcomer may take a bot's.
 b.ws.close();
 await until('Ben away, his seat still his', () => a.room!.seats[1]!.away !== null && !a.room!.seats[1]!.bot);
 const c = new Person('Cat');
@@ -137,5 +138,25 @@ assert.equal(odd.room, null);
 // A page that floods the table is cut off.
 for (let i = 0; i < 100; i++) c.send({ t: 'ready' });
 await until('flood cut off', () => c.ws.readyState === WebSocket.CLOSED);
+
+// Withdrawing gives the seat up for good, which ends the game: back to the waiting room, without the bots.
+const cat = c.room!.you!;
+b.connect();
+await until('Ben back to withdraw', () => a.room!.seats[1]!.away === null);
+b.send({ t: 'leave' });
+await until('game ended', () => !a.room!.game && a.room!.ended === 'Ben');
+assert.deepEqual(a.room!.seats.map((s) => s?.name ?? null), [0, 1, 2, 3].map((i) => (i === 0 ? 'Ann' : i === cat ? 'Cat' : null)));
+await until('Ben has no seat', () => b.room!.you === null);
+// Someone looking on can't close the table; the last person to withdraw takes it with them.
+b.send({ t: 'leave' });
+c.connect();
+await until('Cat back', () => c.ws.readyState === WebSocket.OPEN && a.room!.seats[cat]!.away === null);
+c.send({ t: 'leave' });
+await until('Cat withdrawn', () => a.room!.seats[cat] === null);
+assert.ok(!a.gone);
+a.send({ t: 'leave' });
+await until('table closed for the pages still open', () => a.gone && b.gone);
+const late = new Person('Dee');
+await until('and for anyone who comes later', () => late.gone);
 console.log(`ok: ${a.messages} messages, errors: ${a.errors.join() || 'none'}`);
 process.exit(0);

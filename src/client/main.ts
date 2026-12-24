@@ -96,6 +96,7 @@ function connect() {
     say('');
   };
   s.onmessage = (e) => {
+    if (ws !== s) return; // a table this page has already left
     lastHeard = Date.now();
     if (e.data === 'pong') return;
     const m = JSON.parse(e.data) as ToClient;
@@ -180,6 +181,7 @@ function screen(name: string, html: string) {
 
 function render() {
   const g = room?.game ?? null;
+  if (!g) stopReplay(); // the game being caught up on has ended
   document.body.classList.toggle('playing', !!g);
   if (!code || gone) home();
   else if (!room) screen('loading', '<main class="page"><p class="soft">Finding your table…</p></main>');
@@ -187,7 +189,8 @@ function render() {
   else if (!g) waiting();
   else if (!replay) table(g);
   // The final scores stay up until each person puts them away, even once someone has gone back to the waiting room.
-  if (!g && sheetKind && !(sheetKind === 'result' && room?.you != null)) closeSheet();
+  // Not the scores of a hand in a game that someone has since ended by withdrawing.
+  if (!g && sheetKind && !(sheetKind === 'result' && room?.you != null && !room.ended)) closeSheet();
   if (!awake || !g) keepAwake();
   document.title = g && sent !== g.step && (g.options || (g.phase === 'turn' && g.turn === g.you)) ? 'Your turn · Mahjong' : 'Mahjong';
 }
@@ -241,7 +244,7 @@ function waiting() {
   put($('#w-code')!, `<div><p class="soft">Table code</p><p class="code">${r.code}</p></div><button class="btn quiet" data-do="share">Share the link</button>`);
   put(
     $('#w-seats')!,
-    `<ol class="seats">${r.seats
+    `${r.ended ? `<p><b>${esc(r.ended)}</b> withdrew, so the last game ended early. Everyone keeps the money they had.</p>` : ''}<ol class="seats">${r.seats
       .map((s, i) => `<li>${glyph('w' + i)}${s ? `<span>${esc(s.name)}${i === r.you ? ' <span class="soft">(you)</span>' : ''}</span><span class="end">${s.away === null ? (s.host ? 'Host' : '') : `Away ${span(s.away)}`}</span>` : '<span class="empty">Open seat</span>'}</li>`)
       .join('')}</ol>`,
   );
@@ -252,7 +255,9 @@ function waiting() {
       : `<ul class="facts">${SETTINGS.map(([k, label, opts]) => `<li>${label}: ${opts.find(([v]) => v === String(r.settings[k]))?.[1]}</li>`).join('')}</ul>`,
   );
   const bots = r.seats.filter((s) => !s).length;
-  put($('#w-go')!, r.host ? `<button class="btn" style="width:100%" data-do="start">${bots ? `Start with ${bots} bot${bots > 1 ? 's' : ''}` : 'Start'}</button><p style="text-align:center"><button class="text" data-do="leave">Leave the table</button></p>` : `<p style="text-align:center">Waiting for the host to start<br><button class="text" data-do="leave">Leave the table</button></p>`);
+  // Going home keeps the seat; withdrawing gives it up.
+  const ways = '<p class="ways"><button class="text" data-do="home">Back to home screen</button><button class="text" data-do="withdraw">Withdraw</button></p>';
+  put($('#w-go')!, r.host ? `<button class="btn" style="width:100%" data-do="start">${bots ? `Start with ${bots} bot${bots > 1 ? 's' : ''}` : 'Start'}</button>${ways}` : `<p style="text-align:center;margin-bottom:0">Waiting for the host to start</p>${ways}`);
 }
 
 const LOOKS = {
@@ -317,6 +322,11 @@ function nextFrame() {
   const note = `Catching up: move ${Math.max(1, p.n)} of ${p.frames.length} <button class="text" data-do="skip">Skip</button>`;
   drawTable({ ...room!, game: p.frames[p.n], timer: null }, receivedAt, { ...hooks, answered: () => true, note }, p.frames[0], p.n === 0);
   p.timer = window.setTimeout(nextFrame, p.n++ ? STEP : 450);
+}
+function stopReplay() {
+  if (replay) clearTimeout(replay.timer);
+  replay = caught = null;
+  hurry(1);
 }
 function caughtUp() {
   if (!replay) return;
@@ -399,8 +409,8 @@ function openMenu() {
   openSheet(
     'menu',
     `<div class="sheet"><div class="sheethead"><h2>Table ${r.code}</h2>${closeIcon('Close')}</div>
-    <div class="row"><button class="btn quiet" data-do="share">Share the link</button><button class="btn quiet" data-do="leave">Leave</button></div>
-    <button class="btn quiet" data-do="seat">Play on another device</button>
+    <div class="row"><button class="btn quiet" data-do="share">Share the link</button><button class="btn quiet" data-do="home">Home screen</button></div>
+    <div class="row"><button class="btn quiet" data-do="seat">Play on another device</button><button class="btn quiet" data-do="withdraw">Withdraw</button></div>
     ${caught ? '<button class="btn quiet" data-do="again">Watch what you missed again</button>' : ''}
     <p>Four sets and a pair wins. <b>Chi</b> takes a run from the player on your left. <b>Peng</b> and <b>gang</b> take three or four of a kind from anyone.${r.settings.minFan ? ` You need at least ${r.settings.minFan} fan to win.` : ''}</p>
     <button class="btn quiet" data-do="fans">Open the fan guide</button>
@@ -432,9 +442,7 @@ function enter(c: string) {
   gone = false;
   room = null;
   shownResult = opened = sent = -1;
-  if (replay) clearTimeout(replay.timer);
-  replay = caught = null;
-  hurry(1);
+  stopReplay();
   if (fansOpen()) toggleFans(false);
   history.pushState(null, '', c ? `/t/${c}${location.search}` : `/${location.search}`);
   const old = ws;
@@ -482,7 +490,11 @@ const actions: Record<string, (b: HTMLButtonElement) => void> = {
       b.disabled = false;
     }
   },
-  home: () => enter(''),
+  // Going home keeps the seat: the table stays in the list, and the others wait.
+  home() {
+    if (sheetKind) closeSheet();
+    enter('');
+  },
   open: (b) => enter(b.dataset.code!),
   share: () => give(`Join my mahjong table: ${room!.code}`, link()),
   nudge,
@@ -494,16 +506,17 @@ const actions: Record<string, (b: HTMLButtonElement) => void> = {
   },
   again: () => caught && catchUp(caught.frames),
   start: () => send({ t: 'start' }),
-  leave() {
-    // A seat in a game is kept, and the others wait. Before the game, leaving frees it.
-    const playing = !!room?.game;
-    if (!playing) {
-      send({ t: 'leave' });
-      drop(code);
-    }
+  // Giving up the seat for good. Nobody takes it over, so it ends a game under way.
+  withdraw() {
+    const g = room?.game;
+    if (ws?.readyState !== WebSocket.OPEN) return say('Reconnecting…', 2000);
+    if (g && !g.finished && !confirm('Withdraw from this table for good? Nobody takes over your seat, so the game ends for everyone.')) return;
+    send({ t: 'leave' });
+    drop(code);
+    forgetOrder(code);
+    for (const k of ['seat', 'seen']) store.set(`${k}-${code}${as}`, '');
     if (sheetKind) closeSheet();
     enter('');
-    if (playing) say('Your seat is kept. Come back whenever you like.', 4000);
   },
   menu: openMenu,
   close: closeSheet,
@@ -568,6 +581,8 @@ document.addEventListener('change', (e) => {
   if (s.dataset.set) send({ t: 'settings', settings: { [s.dataset.set]: s.dataset.set === 'pace' ? s.value : JSON.parse(s.value) } });
 });
 addEventListener('popstate', () => location.reload());
+// How long someone has been away is counted from now, so look again every so often.
+setInterval(() => document.visibilityState === 'visible' && room && render(), 30_000);
 
 if (code) connect();
 render();

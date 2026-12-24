@@ -61,6 +61,7 @@ interface State {
   gone?: (number | null)[]; // when each person was last here, if they aren't now
   expires?: number; // an empty table is thrown away after this
   paused?: { by: string; at: number } | null;
+  ended?: string; // who gave up their seat and so ended the last game early
   purse?: Record<string, number>; // money each person, or each seat's bot, takes from one game to the next
 }
 
@@ -175,8 +176,11 @@ export class Room extends DurableObject<Env> {
       const { hand, step } = m.seen ?? {};
       if (Number.isSafeInteger(hand) && Number.isSafeInteger(step)) this.asked.set(ws, { hand: hand!, step: step! });
     } else {
+      const sat = this.seatOf(pid) >= 0;
       const error = this.handle(pid, m);
       if (error) this.send(ws, { t: 'error', message: error });
+      // The last person to give up their seat takes the table with them.
+      if (m.t === 'leave' && sat && !this.s.seats.some((x) => x?.pid)) return this.close();
     }
     await this.changed();
   }
@@ -223,6 +227,7 @@ export class Room extends DurableObject<Env> {
         if (s.game && !s.game.finished) return null;
         s.seats = s.seats.map((x, i) => x ?? { pid: null, name: BOTS[i], ready: false });
         s.paused = null;
+        delete s.ended;
         s.game = newGame({ ...s.settings }, shuffled(rand), 0, s.seats.map((x, i) => s.purse?.[x!.pid ?? i] ?? STAKE));
         this.dealt();
         return null;
@@ -243,19 +248,44 @@ export class Room extends DurableObject<Env> {
         if (s.game?.phase === 'over' && !s.game.finished) s.seats[seat]!.ready = true;
         return null;
       case 'lobby':
-        if (!s.game?.finished) return null;
-        s.purse = { ...s.purse };
-        s.game.seats.forEach((x, i) => (s.purse![s.seats[i]!.pid ?? i] = x.score));
-        s.game = null;
-        s.seats = s.seats.map((x) => (x?.pid ? { ...x, ready: false } : null));
+        if (s.game?.finished) this.lobby();
         return null;
       case 'leave':
-        if (s.game) return null; // a seat in a game stays its owner's: the others wait, and nobody plays it for them
+        // Giving up the seat for good. Nobody plays it for them, so a game under way ends here, the hand in play uncounted.
+        if (s.game) {
+          if (!s.game.finished) s.ended = s.seats[seat]!.name;
+          this.lobby();
+        }
+        delete s.purse?.[pid];
         s.seats[seat] = null;
         if (s.host === pid) s.host = s.seats.find((x) => x?.pid)?.pid ?? null;
         return null;
     }
     return null;
+  }
+
+  /** Back to the waiting room: everyone keeps their money for the next game, and the bots get up. */
+  lobby() {
+    const s = this.s!;
+    s.purse = { ...s.purse };
+    s.game!.seats.forEach((x, i) => (s.purse![s.seats[i]!.pid ?? i] = x.score));
+    s.game = null;
+    s.paused = null;
+    delete s.hand;
+    s.seats = s.seats.map((x) => (x?.pid ? { ...x, ready: false } : null));
+  }
+
+  /** Throw the table away, and tell any page still looking at it. */
+  async close() {
+    for (const ws of this.ctx.getWebSockets()) {
+      this.send(ws, { t: 'gone' });
+      ws.close(1000);
+    }
+    this.s = null;
+    this.saved = '';
+    this.alarmAt = 0;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
 
   /** Make a move, and keep it to show anyone who is away. */
@@ -362,11 +392,7 @@ export class Room extends DurableObject<Env> {
     const s = this.s;
     this.alarmAt = 0;
     if (!s) return;
-    if (Date.now() >= (s.expires ?? Infinity) && !this.ctx.getWebSockets().length) {
-      this.s = null;
-      await this.ctx.storage.deleteAll();
-      return;
-    }
+    if (Date.now() >= (s.expires ?? Infinity) && !this.ctx.getWebSockets().length) return this.close();
     const g = s.game;
     if (g && !s.paused && this.anyoneHere()) {
       this.plan();
@@ -409,6 +435,7 @@ export class Room extends DurableObject<Env> {
         seats,
         settings: s.settings,
         paused: s.paused?.by ?? null,
+        ended: s.ended ?? null,
         you: i < 0 ? null : i,
         host: i >= 0 && (pid === s.host || !this.online(s.host)),
         canSit,

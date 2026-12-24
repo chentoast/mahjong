@@ -58,6 +58,9 @@ at the end of a table's link plays as a second person in the same browser.
 - Coming back, you are shown the moves you missed, quickly and one at a time, and every tile that has moved stays
   marked. **Nudge** sends whoever the table is waiting for a message by whatever you already use to talk.
 - Your seat is kept in your browser. **Play on another device** in the menu gives a link that carries it across.
+- Closing the page, or **Home screen** in the menu, keeps your seat: the table stays under "Your tables". **Withdraw**
+  gives the seat up for good. Nobody takes it over, so a game under way ends there and everyone still at the table
+  goes back to the waiting room with the money they had. The last person to withdraw closes the table.
 - A game under way is kept for two months after the last visit; any other table for a week.
 - Everyone starts with 1,000 coins, and keeps what they have from one game to the next at the same table.
 - Point at a pattern in the fan guide to see which of your tiles count towards it.
