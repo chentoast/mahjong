@@ -5,7 +5,7 @@ import { CODE_LENGTH, type RoomView, type Seen, type ToClient, type ToServer } f
 import { $, CLOSE, COIN, esc, glyph, minus, put, setHtml, setLettering, span } from './dom.ts';
 import { hurry } from './motion.ts';
 import { drawFans, fansOpen, toggleFans } from './fans.ts';
-import { type Hooks, TABLE, dismiss, drawTable, forgetOrder, listen, preload, resetTable, sortHand } from './table.ts';
+import { type Hooks, TABLE, awaited, dismiss, drawTable, forgetOrder, listen, preload, resetTable, showing, sortHand } from './table.ts';
 
 const app = $('#app')!;
 const sheet = $<HTMLDialogElement>('#sheet')!;
@@ -65,15 +65,6 @@ function keep(r: RoomView) {
 }
 const drop = (c: string) => store.set('tables' + as, JSON.stringify(tables().filter((t) => t.code !== c)));
 
-// A seat link carries someone's id for one table to another device. It is taken out of the address bar at once.
-// A browser that already sits at the table is asked first, so that a link can't quietly swap someone out of their seat.
-const carried = location.hash.match(/^#seat=([0-9a-f]{32})$/)?.[1];
-if (code && carried) {
-  history.replaceState(null, '', location.pathname + location.search);
-  const sitting = tables().some((t) => t.code === code) && carried !== pidFor(code);
-  if (!sitting || confirm('This link is for a different seat at this table. Play from that seat here instead of yours?')) store.set(`seat-${code}${as}`, carried);
-}
-
 let ws: WebSocket | null = null;
 let room: RoomView | null = null;
 let gone = false;
@@ -105,7 +96,9 @@ function connect() {
       room = null;
       drop(code);
       render();
-    } else if (m.t === 'error') say(m.message, 3000);
+    } else if (m.t === 'error' || m.t === 'note') say(m.message, 4000);
+    // Carrying on in a seat from another device: this is its id at this table from now on.
+    else if (m.t === 'seat') /^[0-9a-f]{32}$/.test(m.pid) && store.set(`seat-${code}${as}`, m.pid);
     else {
       retry = 0;
       if (m.room.game?.step !== room?.game?.step) sent = -1;
@@ -220,12 +213,13 @@ function join() {
   screen(
     `join-${r.canSit}`,
     `<main class="page home"><header>${LOGO}</header>
-    <div class="panel"><p id="j-who"></p>
+    <div class="panel"><div id="j-who"></div>
       ${r.canSit ? `<form data-form="sit" class="panel" style="padding:0;box-shadow:none;background:none">${nameField()}<button class="btn">Sit down</button></form>` : '<p>All four seats are taken.</p><button class="btn quiet" data-do="home">Back</button>'}
     </div></main>`,
   );
-  // Kept apart from the form, so that someone sitting down doesn't clear a half-typed name.
-  put($('#j-who')!, `Table <b>${r.code}</b>${here.length ? ` with ${here.join(', ')}` : ''}`);
+  // Kept apart from the form, so that someone sitting down doesn't clear a half-typed name. Anyone already at the
+  // table, here on another device, carries on by picking their name.
+  put($('#j-who')!, `<p>Table <b>${r.code}</b></p>${here.length ? `<p class="soft">Already playing here? Carry on as</p><p class="names">${here.map((n) => `<button class="tool" data-do="carry" data-name="${n}">${n}</button>`).join('')}</p>${r.canSit ? '<p class="soft">or take a seat</p>' : ''}` : ''}`);
 }
 
 const SETTINGS: [keyof RoomView['settings'], string, [string, string][]][] = [
@@ -305,13 +299,16 @@ let replay: { frames: GameView[]; n: number; timer: number } | null = null;
 let caught: { frames: GameView[]; step: number } | null = null; // what was replayed, while its marks are up
 
 function catchUp(frames: GameView[]) {
-  replay = { frames, n: 0, timer: 0 };
+  // After a short gap (a dropped connection, a glance at another tab) the table on screen is still where the
+  // replay starts, so it carries on from there. Otherwise the table is laid out afresh as it was last seen.
+  const here = app.dataset.screen === 'table' && showing(code, frames[0]);
+  replay = { frames, n: here ? 1 : 0, timer: 0 };
   caught = null;
   clearTimeout(resultTimer);
   if (sheetKind) closeSheet();
   document.body.classList.add('playing');
   screen('table', TABLE);
-  resetTable();
+  if (!here) resetTable();
   hurry(FAST);
   nextFrame();
 }
@@ -398,7 +395,7 @@ function openResult() {
   const next = g.finished
     ? `<h2>${order[0] === g.you ? 'You finish' : `${name(order[0])} finishes`} with the most money</h2><button class="btn" data-do="lobby">Back to the waiting room</button>`
     : me.ready
-      ? `<button class="btn" disabled>Waiting for the others…</button>${r.seats.some((s) => s && s.away !== null && !s.ready) ? '<button class="text" data-do="nudge">Nudge them</button>' : ''}`
+      ? `<button class="btn" disabled>Waiting for the others…</button>${awaited(r) ? '<button class="text" data-do="nudge">Nudge them</button>' : ''}`
       : '<button class="btn" data-do="ready">Next round</button>';
   openSheet('result', `<div class="sheet">${body}${scores}${next}</div>`);
 }
@@ -410,7 +407,7 @@ function openMenu() {
     'menu',
     `<div class="sheet"><div class="sheethead"><h2>Table ${r.code}</h2>${closeIcon('Close')}</div>
     <div class="row"><button class="btn quiet" data-do="share">Share the link</button><button class="btn quiet" data-do="home">Home screen</button></div>
-    <div class="row"><button class="btn quiet" data-do="seat">Play on another device</button><button class="btn quiet" data-do="withdraw">Withdraw</button></div>
+    <div class="row"><button class="btn quiet" data-do="nudge">Nudge</button><button class="btn quiet" data-do="withdraw">Withdraw</button></div>
     ${caught ? '<button class="btn quiet" data-do="again">Watch what you missed again</button>' : ''}
     <p>Four sets and a pair wins. <b>Chi</b> takes a run from the player on your left. <b>Peng</b> and <b>gang</b> take three or four of a kind from anyone.${r.settings.minFan ? ` You need at least ${r.settings.minFan} fan to win.` : ''}</p>
     <button class="btn quiet" data-do="fans">Open the fan guide</button>
@@ -467,14 +464,15 @@ const link = () => `${location.origin}/t/${room!.code}`;
 
 /** Tell whoever the table is waiting for, by whatever the players already use to talk to each other. */
 function nudge() {
-  const g = room!.game;
-  const text = !g
-    ? 'Come and sit down at the mahjong table'
-    : g.phase === 'over'
-      ? 'The hand is over at the mahjong table. Have a look, then press Next round'
-      : g.phase === 'turn' && g.turn !== g.you
-        ? `${room!.seats[g.turn]!.name}, it’s your turn at mahjong`
-        : 'The mahjong table is waiting for an answer to a discard. Have a look';
+  const who = awaited(room!);
+  const text = !who
+    ? 'Come and play at the mahjong table'
+    : who === 'someone'
+      ? 'The mahjong table is waiting for an answer to a discard. Have a look'
+      : room!.game!.phase === 'over'
+        ? `${who.join(' and ')}, the hand is over at mahjong. Have a look, then press Next round`
+        : `${who.join(' and ')}, it’s your turn at mahjong`;
+  if (sheetKind === 'menu') closeSheet();
   give(text, link(), `${text}: ${link()}`, 'Message copied. Paste it wherever you all talk.');
 }
 
@@ -498,8 +496,10 @@ const actions: Record<string, (b: HTMLButtonElement) => void> = {
   open: (b) => enter(b.dataset.code!),
   share: () => give(`Join my mahjong table: ${room!.code}`, link()),
   nudge,
-  // Whoever opens this link plays as me, so it says so.
-  seat: () => give('My seat at the mahjong table. Whoever opens this link plays as me.', `${link()}#seat=${pidFor(code)}`, undefined, 'Seat link copied. Keep it to yourself: whoever opens it plays as you.'),
+  carry(b) {
+    store.set('name' + as, b.dataset.name!);
+    send({ t: 'resume', name: b.dataset.name! });
+  },
   skip() {
     resetTable(); // straight to the present, without the moves in between
     caughtUp();

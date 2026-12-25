@@ -21,6 +21,7 @@ class Person {
   seen?: Seen; // what a page would remember having shown
   missed: GameView[] | null = null;
   gone = false; // told that the table is no more
+  notes: string[] = [];
   constructor(name: string) {
     this.name = name;
     this.pid = crypto.randomUUID().replaceAll('-', '');
@@ -34,6 +35,8 @@ class Person {
       this.messages++;
       if (m.t === 'error') this.errors.push(m.message);
       if (m.t === 'gone') this.gone = true;
+      if (m.t === 'note') this.notes.push(m.message);
+      if (m.t === 'seat') this.pid = m.pid;
       if (m.t !== 'state') return;
       this.room = m.room;
       if (m.missed) this.missed = m.missed;
@@ -97,6 +100,20 @@ await until('settings', () => b.room!.settings.minFan === 0);
 a.send({ t: 'start' });
 await until('game on', () => a.room!.game && b.room!.game);
 assert.equal(a.room!.game!.hand.length, 14);
+
+// Nobody else can sit down under Ann's name, but she can carry on under it from another device.
+const phone = new Person('Phone');
+await until('phone connected', () => phone.room);
+phone.send({ t: 'sit', name: 'ann' });
+await until('a second Ann is refused', () => phone.errors.length === 1);
+phone.send({ t: 'resume', name: 'Zed' });
+await until('and nobody is Zed', () => phone.errors.length === 2);
+assert.equal(phone.room!.you, null);
+phone.send({ t: 'resume', name: ' ANN ' });
+await until('the phone is in Ann’s seat', () => phone.room!.you === 0 && phone.pid === a.pid);
+assert.equal(JSON.stringify(phone.room!.game!.hand), JSON.stringify(a.room!.game!.hand));
+await until('the table is told', () => a.notes.length === 1 && b.notes.length === 1);
+phone.ws.close();
 
 // Ben drops off and comes back to the same seat, and is shown the table as he left it and what has happened since.
 const hand = JSON.stringify(b.room!.game!.hand);

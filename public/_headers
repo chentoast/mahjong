@@ -1,5 +1,15 @@
 # Sent with the page and its files. Scripts, styles, pictures and fonts come only from this site, and the
 # page talks only to it. "wss:" is for older Safari, which doesn't count this site's own WebSocket as 'self'.
+# The artwork and fonts never change under the same name, so a browser keeps them for a month without asking again.
+# Otherwise every visit asks about each of them, and until the answers come the page is drawn in another font.
+# A picture that is redrawn needs a new file name.
+/tiles/*
+  Cache-Control: public, max-age=2592000, immutable
+/fonts/*
+  Cache-Control: public, max-age=2592000, immutable
+/scenes/*
+  Cache-Control: public, max-age=2592000, immutable
+
 /*
   Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff

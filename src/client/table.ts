@@ -184,6 +184,9 @@ function places(g: GameView): Map<Tile, string> {
   return at;
 }
 
+/** Whether the table on screen is this table at this moment of the game. */
+export const showing = (code: string, g: GameView) => !!$('#t-hand') && table === code && shown?.handNo === g.handNo && shown.step === g.step;
+
 /** Draw the table. With `since`, the table as it was last seen, every tile that has moved since is marked;
  *  `still` puts everything straight where it belongs. */
 export function drawTable(r: RoomView, receivedAt: number, hooks: Hooks, since: GameView | null = null, still = false) {
@@ -400,25 +403,33 @@ function drawPrompts(r: RoomView, g: GameView, receivedAt: number, hooks: Hooks)
   let hint = '';
   if (myTurn && g.short) hint = `A complete hand, but only ${g.short.fan} fan. You need ${r.settings.minFan}.`;
   else if (myTurn) hint = picked === null ? 'Your turn to discard' : `Tap the ${kindName(kindOf(picked)).toLowerCase()} again to discard it`;
-  else hint = waitingFor(r, g);
+  else hint = waitingFor(r, g, hooks.answered(g));
   put($('#t-hint')!, hooks.note ?? hint);
 }
 
-/** Who the table is waiting for, if they aren't here, and a way to tell them. Who could claim a discard stays their secret. */
-function waitingFor(r: RoomView, g: GameView): string {
-  const away = (i: number) => i !== g.you && r.seats[i]!.away !== null;
+/**
+ * The other people the table is waiting for: their names, or 'someone' while a discard can be claimed, since who
+ * could claim it stays their secret. Null when it is waiting for nobody else, or only for bots.
+ */
+export function awaited(r: RoomView): string[] | 'someone' | null {
+  const g = r.game;
+  if (!g || g.finished) return null;
+  const people = [0, 1, 2, 3].filter((i) => i !== g.you && !r.seats[i]!.bot);
+  const names = (seats: number[]) => (seats.length ? seats.map((i) => r.seats[i]!.name) : null);
+  if (g.phase === 'turn') return names(people.filter((i) => i === g.turn));
+  if (g.phase === 'claim') return people.length ? 'someone' : null;
+  return names(people.filter((i) => !r.seats[i]!.ready));
+}
+
+/** Says who the table is waiting for, with a way to tell them, whenever it isn't me. */
+function waitingFor(r: RoomView, g: GameView, answered: boolean): string {
+  const who = awaited(r);
+  if (!who || (g.phase === 'claim' && g.options && !answered) || (g.phase === 'over' && !r.seats[g.you]!.ready)) return '';
   const nudge = ' <button class="text" data-do="nudge">Nudge</button>';
-  if (g.phase === 'turn' && away(g.turn)) {
-    const p = r.seats[g.turn]!;
-    const long = span(p.away!);
-    return `Waiting for ${esc(p.name)}${long && `, away ${long}`}.${nudge}`;
-  }
-  if (g.phase === 'claim' && !g.options && [0, 1, 2, 3].some(away)) return `Waiting for an answer to this discard.${nudge}`;
-  if (g.phase === 'over' && !g.finished && r.seats[g.you]!.ready) {
-    const late = [0, 1, 2, 3].filter((i) => away(i) && !r.seats[i]!.ready).map((i) => esc(r.seats[i]!.name));
-    if (late.length) return `Waiting for ${late.join(' and ')}.${nudge}`;
-  }
-  return '';
+  if (who === 'someone') return `Waiting for an answer to this discard.${nudge}`;
+  const p = r.seats[g.turn]!;
+  const long = g.phase === 'turn' && p.away !== null ? span(p.away) : '';
+  return `Waiting for ${who.map(esc).join(' and ')}${long && `, away ${long}`}.${nudge}`;
 }
 
 let shown: GameView | null = null;

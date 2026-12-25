@@ -32,10 +32,15 @@ function visible(el: HTMLElement): Box {
 }
 
 const midway = new Map<HTMLElement, Box>();
-/** Call before changing the layout: notes where tiles still in motion are, so they carry on from there. */
+/**
+ * Call before changing the layout. Notes where every tile is now, so that only this change is animated and not
+ * whatever has moved the page since the last one (a font arriving, a phone's toolbar hiding, the guide opening),
+ * and where tiles still in motion are, so they carry on from there.
+ */
 export function capture() {
   midway.clear();
   for (const el of running.keys()) if (el.isConnected) midway.set(el, visible(el));
+  for (const el of last.keys()) if (el.isConnected) last.set(el, box(el));
 }
 
 export const lastBox = (el: HTMLElement) => last.get(el);

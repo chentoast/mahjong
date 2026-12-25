@@ -56,8 +56,11 @@ at the end of a table's link plays as a second person in the same browser.
   for them, so the table waits for whoever's move it is, and for everyone before the next hand. With a time limit,
   someone who runs out of time passes or discards the tile they drew.
 - Coming back, you are shown the moves you missed, quickly and one at a time, and every tile that has moved stays
-  marked. **Nudge** sends whoever the table is waiting for a message by whatever you already use to talk.
-- Your seat is kept in your browser. **Play on another device** in the menu gives a link that carries it across.
+  marked. **Nudge**, in the menu and beside "Waiting for …", sends whoever the table is waiting for a message by
+  whatever you already use to talk.
+- Your seat is kept in your browser. To carry on from another device, open the table there and pick your name.
+  Knowing the table's code and a name is all it takes, so within a table this runs on trust; everyone at the table
+  is told when a seat is opened somewhere new.
 - Closing the page, or **Home screen** in the menu, keeps your seat: the table stays under "Your tables". **Withdraw**
   gives the seat up for good. Nobody takes it over, so a game under way ends there and everyone still at the table
   goes back to the waiting room with the money they had. The last person to withdraw closes the table.

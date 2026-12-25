@@ -81,6 +81,8 @@ const FLOOD = { messages: 50, within: 10_000 }; // far more than anyone playing 
 const DEAL = 3_200; // the page takes this long to deal the tiles out
 const think = (turn: boolean) => (turn ? 1900 : 1000) + rand() * 1000;
 
+const tidy = (name: unknown) => String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 14);
+const same = (a: unknown, b: unknown) => tidy(a).toLowerCase() === tidy(b).toLowerCase();
 const rand = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 
 export class Room extends DurableObject<Env> {
@@ -175,7 +177,8 @@ export class Room extends DurableObject<Env> {
       this.told.delete(ws);
       const { hand, step } = m.seen ?? {};
       if (Number.isSafeInteger(hand) && Number.isSafeInteger(step)) this.asked.set(ws, { hand: hand!, step: step! });
-    } else {
+    } else if (m.t === 'resume') this.resume(ws, pid, m.name);
+    else {
       const sat = this.seatOf(pid) >= 0;
       const error = this.handle(pid, m);
       if (error) this.send(ws, { t: 'error', message: error });
@@ -193,13 +196,26 @@ export class Room extends DurableObject<Env> {
     if (this.s) await this.changed();
   }
 
+  /** Someone at the table opens it on another device. Knowing the table and their name is enough: the rest is on trust. */
+  resume(ws: WebSocket, pid: string, name: unknown) {
+    if (this.seatOf(pid) >= 0) return;
+    const seat = this.s!.seats.find((x) => x?.pid && same(x.name, name));
+    if (!seat) return this.send(ws, { t: 'error', message: 'Nobody of that name is at this table.' });
+    for (const other of this.ctx.getWebSockets()) if (this.pidOf(other)) this.send(other, { t: 'note', message: `${seat.name} has opened the table on another device.` });
+    ws.serializeAttachment({ pid: seat.pid, at: Date.now() });
+    this.told.delete(ws);
+    this.send(ws, { t: 'seat', pid: seat.pid! });
+  }
+
   handle(pid: string, m: ToServer): string | null {
     const s = this.s!;
     const seat = this.seatOf(pid);
     const isHost = pid === s.host || !this.online(s.host);
     if (m.t === 'sit') {
-      const name = String(m.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 14);
+      const name = tidy(m.name);
       if (!name) return 'Please enter a name.';
+      // A name is how someone finds their seat again, so two people can't share one.
+      if (s.seats.some((x, i) => i !== seat && x?.pid && same(x.name, name))) return `There is already a ${name} at this table.`;
       if (seat >= 0) {
         s.seats[seat]!.name = name;
         return null;
